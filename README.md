@@ -20,9 +20,11 @@ every native file, how it is covered, and which files nothing identifies.
 | `package-note` | the ELF package note (`.note.package`) | a Debian library copied out of its package |
 | `debuginfod` | the build ID, looked up on public debuginfod servers (opt-in) | `zlib1g 1.3.dfsg+really1.3.1-1+deb13u1` |
 | `self-report` | the library's own version function, called in an isolated container (opt-in) | `sodium_version_string()` → 1.0.20 |
-| `soname`, `path`, `string` | the file name, path or version banner (last resort) | `liblzma-de26b416.so.5.8.4` → xz 5.8.4 |
+| `path`, `string` | a slashpackage folder, or the version text the file itself carries (last resort) | `OpenSSL 3.6.5 1 Jul 2026` inside FFmpeg |
 
-Two rules make the result usable rather than noisy:
+Only evidence counts: a version is taken from what a producer declared or what the file itself says, never
+inferred from a file name, a folder or a neighbouring library. What has no such evidence is reported as not
+identified. Two rules make the result usable rather than noisy:
 
 - **The right CPE.** A component name is resolved to NVD's vendor:product from Grype's own database. NVD files
   libwebp under webmproject:libwebp, and a guessed libwebp:libwebp matches nothing.

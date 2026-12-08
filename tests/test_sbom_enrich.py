@@ -225,19 +225,12 @@ class Fingerprints(unittest.TestCase):
         data = io.BytesIO(b"\x7fELF built with OpenSSL 3.5.10 1 Dec 2026")
         self.assertEqual(fingerprints.from_content(data, ["libssl.so.3", "libc.so.6"]), [])
 
-    def test_soname_and_path(self):
-        got = {(c.name, c.version) for c in fingerprints.from_name("/x/pillow.libs/liblzma-de26b416.so.5.8.4")}
-        self.assertEqual(got, {("xz", "5.8.4")})
-        self.assertEqual(fingerprints.from_name("/x/liblcms2-88eaba2f.so.2.0.19"), [])  # ABI number, not a release
+    def test_path_and_no_inference(self):
         got = {(c.name, c.version) for c in fingerprints.from_name("/package/admin/s6-2.13.2.0/command/s6-svc")}
         self.assertEqual(got, {("s6", "2.13.2.0")})
-
-    def test_gcc_runtime(self):
-        [c] = fingerprints.from_comment(
-            "/x/libgfortran-040039e1.so.5.0.0", ["GCC: (GNU) 14.2.1 20240801 (Red Hat 14.2.1-1)"]
-        )
-        self.assertEqual((c.name, c.version, c.vendor_product), ("gcc", "14.2.1", "gnu:gcc"))
-        self.assertEqual(fingerprints.from_comment("/x/libfoo.so", ["GCC: (GNU) 14.2.1"]), [])
+        # a version in a library's file name is not evidence: nothing is inferred from it
+        self.assertEqual(fingerprints.from_name("/x/pillow.libs/liblzma-de26b416.so.5.8.4"), [])
+        self.assertFalse(hasattr(fingerprints, "from_comment"))
 
 
 @unittest.skipUnless(TRUE, "no ELF program to test with")
@@ -475,14 +468,14 @@ class ProjectRules(unittest.TestCase):
         )
         self.assertEqual(linked, [])
 
-    def test_program_folder(self):
+    def test_no_program_folder_inference(self):
         sbom = {
             "artifacts": [
                 {
-                    "name": "postgresql",
-                    "version": "18.7",
+                    "name": "redis",
+                    "version": "8.12.1",
                     "type": "binary",
-                    "locations": [{"path": "/usr/local/bin/postgres", "annotations": {"evidence": "primary"}}],
+                    "locations": [{"path": "/usr/local/bin/redis-server", "annotations": {"evidence": "primary"}}],
                 },
                 {
                     "name": "python",
@@ -494,10 +487,9 @@ class ProjectRules(unittest.TestCase):
         }
         _, prefixes = enrich.owners(sbom)
         folders = {d for d, _ in prefixes}
-        self.assertIn("/usr/local/lib/postgresql/", folders)
-        self.assertIn("/usr/local/lib/postgres/", folders)
-        self.assertNotIn("/usr/local/lib/python/", folders)
-        self.assertIn("/usr/local/lib/python3.13/lib-dynload/", folders)
+        # Redis's modules have versions of their own: a folder says nothing about them
+        self.assertNotIn("/usr/local/lib/redis/", folders)
+        self.assertEqual(folders, {"/usr/local/lib/python3.13/lib-dynload/"})
 
 
 class UsrMerge(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Last resort, for files nothing else names: the version a library writes into its own file or file name.
+"""Last resort, for files nothing else names: the version a program or library writes into its own file.
 
 Each rule is anchored on text the library itself prints (its version banner), so a match is specific; but a rule is
 needed per library, and a library that writes no version can't be found this way. Anything found here says so in
@@ -6,7 +6,6 @@ its evidence.
 """
 
 import re
-from pathlib import PurePosixPath
 
 from .sbom import Component
 
@@ -50,50 +49,17 @@ STRINGS = [(n, c, a, re.compile(r)) for n, c, a, r in _STRINGS]
 WINDOW = 160  # bytes on each side of an anchor the regex sees
 MAX_READ = 1024 * 1024 * 1024
 
-# Library names whose version suffix is the component's version (lib<name>.so.<version>; auditwheel's copies add a
-# hash: lib<name>-<8 hex>.so.<version>). Most libraries number their file differently from their release.
-SONAME = {
-    "liblzma": ("xz", "tukaani:xz"),
-    "libzstd": ("zstd", "facebook:zstandard"),
-    "liblz4": ("lz4", "lz4_project:lz4"),
-    "libbrotlicommon": ("brotli", "google:brotli"),
-    "libbrotlidec": ("brotli", "google:brotli"),
-    "libbrotlienc": ("brotli", "google:brotli"),
-    "libcrypto": ("openssl", "openssl:openssl"),
-    "libssl": ("openssl", "openssl:openssl"),
-    "libopenjp2": ("openjpeg", "uclouvain:openjpeg"),
-    "libhailort": ("hailort", ""),
-    "libavif": None,  # numbered by ABI, not release: listed so it is not taken for a release
-}
-SONAME_RE = re.compile(r"^(lib[A-Za-z0-9_+]+?)(?:-[0-9a-f]{8})?\.so\.(\d+\.\d+\.\d+[a-z]{0,2})$")
-ELFUTILS_RE = re.compile(r"^lib(?:elf|dw|asm|debuginfod)-0(?:-[0-9a-f]{8})?\.(\d+)\.so$")
 # slashpackage (skarnet's s6 family): /package/<category>/<name>-<version>/
 SLASHPACKAGE_RE = re.compile(r"^/package/[a-z]+/([a-z0-9-]+?)-(\d+(?:\.\d+)+)/")
 
 
 def from_name(path: str) -> list[Component]:
-    """Components named by the file's name or path alone."""
-    out = []
-    base = PurePosixPath(path).name
-    m = SONAME_RE.match(base)
-    if m and SONAME.get(m.group(1)):
-        name, vp = SONAME[m.group(1)]
-        out.append(Component(name, m.group(2), "soname", f"library name {base}", vendor_product=vp))
-    m = ELFUTILS_RE.match(base)
-    if m:
-        out.append(
-            Component(
-                "elfutils",
-                "0." + m.group(1),
-                "soname",
-                f"library name {base}",
-                vendor_product="elfutils_project:elfutils",
-            )
-        )
+    """Components named by the file's path: skarnet's slashpackage layout installs each program in a folder named
+    after it and its version (/package/admin/s6-2.13.2.0/)."""
     m = SLASHPACKAGE_RE.match(path)
-    if m:
-        out.append(Component(m.group(1), m.group(2), "path", f"path /package/.../{m.group(1)}-{m.group(2)}/"))
-    return out
+    if not m:
+        return []
+    return [Component(m.group(1), m.group(2), "path", f"path /package/.../{m.group(1)}-{m.group(2)}/")]
 
 
 # A program that loads a library dynamically keeps the version it was compiled against as text (nginx: "built with
@@ -121,28 +87,6 @@ LINKED = {
 }
 # PHP extensions built with pecl keep their build folder, named <extension>-<version>, in their debug information
 PECL = re.compile(rb"/pear-build-[A-Za-z0-9]+/([a-z][a-z0-9_]*)-(\d+\.\d+\.\d+(?:RC\d+)?)")
-# GCC's runtime libraries are built by the GCC they belong to: the compiler named in .comment is their version
-GCC_RUNTIME = re.compile(r"^lib(?:gfortran|quadmath|gomp|stdc\+\+|gcc_s|atomic|ssp|itm|asan|ubsan|tsan|lsan)[-.]")
-GCC_COMMENT = re.compile(r"GCC: \(.*?\) (\d+\.\d+\.\d+)")
-
-
-def from_comment(path: str, comment: list[str]) -> list[Component]:
-    if not GCC_RUNTIME.match(PurePosixPath(path).name):
-        return []
-    versions = sorted(
-        {m.group(1) for c in comment for m in [GCC_COMMENT.search(c)] if m}, key=lambda v: tuple(map(int, v.split(".")))
-    )
-    if not versions:
-        return []
-    return [
-        Component(
-            "gcc",
-            versions[-1],
-            "string",
-            f"GCC runtime library, built by {versions[-1]} (.comment)",
-            vendor_product="gnu:gcc",
-        )
-    ]
 
 
 def from_content(f, needed: list[str] = ()) -> list[Component]:

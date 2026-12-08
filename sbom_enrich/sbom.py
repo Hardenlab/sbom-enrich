@@ -21,8 +21,7 @@ METHODS = {
     "package-note": "named by the file's ELF package note",
     "debuginfod": "the file's build ID is a distribution's build (debuginfod)",
     "self-report": "reported by the library itself, asked in an isolated container",
-    "soname": "the version in the library's file name",
-    "path": "the version in the file's path",
+    "path": "the version in the file's path (slashpackage: /package/<category>/<name>-<version>/)",
     "string": "a version string inside the file",
     "label": "named by an image label",
 }

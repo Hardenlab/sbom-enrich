@@ -10,7 +10,8 @@ identifies it by these methods, most authoritative first (sbom.METHODS):
   package-note   the ELF package note (distribution packages copied outside the package manager)
   debuginfod     the build ID, looked up on public debuginfod servers (opt-in, network)
   self-report    the library's own answer, asked in an isolated container (opt-in, see selfreport.py)
-  soname, path, string   the library's name, path or version banner (last resort, fingerprints.py)
+  path, string   the program's slashpackage folder, or the version text the file carries (last resort,
+                 fingerprints.py)
 
 Each component found is added to the SBOM with a CPE (vendor:product from Grype's database) or a package URL, so
 Grype checks it like any other; the coverage report lists every ELF file, how it is covered, and what is not.
@@ -26,7 +27,7 @@ from . import debuginfod as dilib
 from . import elf, embedded, fingerprints, rootfs
 from .sbom import Component, artifact, existing
 
-PRIORITY = ["build", "embedded-sbom", "package-note", "debuginfod", "self-report", "soname", "path", "string", "label"]
+PRIORITY = ["build", "embedded-sbom", "package-note", "debuginfod", "self-report", "path", "string", "label"]
 LANGUAGE_TYPES = ("python", "npm", "gem", "java-archive", "rust-crate", "dotnet", "php-composer")
 
 
@@ -70,12 +71,6 @@ def owners(sbom: dict) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str]
                     continue
                 owner = f"{a['name']} {a.get('version', '')}".strip()
                 owned.setdefault(loc["path"], ("binary", owner))
-                # the library folder named after the program (<prefix>/lib/postgresql/ next to <prefix>/bin/postgres)
-                m = re.match(r"^(.*)/s?bin/([^/]+)$", loc["path"])
-                if m and a.get("type") == "binary" and not a["name"].startswith("python"):  # python: lib-dynload below
-                    for name in {a["name"], m.group(2)}:
-                        for lib in ("lib", "lib64"):
-                            prefixes.append((f"{m.group(1)}/{lib}/{name}/", owner))
                 # CPython's own extension modules and library, next to the interpreter Syft identified
                 m = re.match(r"^(.*)/bin/python(\d+\.\d+)$", loc["path"])
                 if a["name"] == "python" and m:
@@ -142,7 +137,6 @@ def _run(sbom: dict, source: str, opts: Options, resolver: cpelib.Resolver) -> d
             if info.package.get("name") and info.package.get("version") and category == "unowned":
                 rec.components.append(_note_component(info.package, entry.path))
             rec.components += fingerprints.from_name(entry.path)
-            rec.components += fingerprints.from_comment(entry.path, info.comment)
             rec.components += fingerprints.from_content(f, info.needed)
 
     by_path = {r.path: r for r in files}
