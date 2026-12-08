@@ -1,0 +1,21 @@
+[project]
+name = "sbom-enrich"
+dynamic = ["version"]
+description = "What a vulnerability scan of a container image misses, found and added to its SBOM"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+sbom-enrich = "sbom_enrich.__main__:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "sbom_enrich.__version__" }
+
+[tool.ruff]
+line-length = 120
