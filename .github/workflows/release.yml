@@ -36,4 +36,6 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.whl dist/SHA256SUMS --title "$GITHUB_REF_NAME" --notes "Wheel and SHA-256; build provenance: gh attestation verify <wheel> --repo $GITHUB_REPOSITORY"
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.whl dist/SHA256SUMS --title "$GITHUB_REF_NAME" \
+            --notes "The wheel and its SHA-256. Its build provenance: gh attestation verify <wheel> --repo $GITHUB_REPOSITORY"
