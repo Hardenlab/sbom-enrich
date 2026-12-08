@@ -67,7 +67,14 @@ def owners(sbom: dict) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str]
             for loc in a.get("locations") or []:
                 if (loc.get("annotations") or {}).get("evidence") != "primary":
                     continue
-                owned.setdefault(loc["path"], ("binary", f"{a['name']} {a.get('version', '')}".strip()))
+                owner = f"{a['name']} {a.get('version', '')}".strip()
+                owned.setdefault(loc["path"], ("binary", owner))
+                # the library folder named after the program (<prefix>/lib/postgresql/ next to <prefix>/bin/postgres)
+                m = re.match(r"^(.*)/s?bin/([^/]+)$", loc["path"])
+                if m and a.get("type") == "binary" and not a["name"].startswith("python"):  # python: lib-dynload below
+                    for name in {a["name"], m.group(2)}:
+                        for lib in ("lib", "lib64"):
+                            prefixes.append((f"{m.group(1)}/{lib}/{name}/", owner))
                 # CPython's own extension modules and library, next to the interpreter Syft identified
                 m = re.match(r"^(.*)/bin/python(\d+\.\d+)$", loc["path"])
                 if a["name"] == "python" and m:

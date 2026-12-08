@@ -42,6 +42,9 @@ _STRINGS = [
     ("onednn", "", b"oneDNN-", rb"oneDNN-(\d+\.\d+\.\d+)"),
     ("sqlite", "sqlite:sqlite", b"SQLite version ", rb"SQLite version (3\.\d+\.\d+)"),
     ("libsodium", "", b"libsodium", rb"libsodium[ -/]v?(1\.0\.\d+)"),
+    ("postgresql", "postgresql:postgresql", b"(PostgreSQL) ", rb"\(PostgreSQL\) (\d+(?:\.\d+)?)"),
+    ("ffmpeg", "ffmpeg:ffmpeg", b"FFmpeg version ", rb"FFmpeg version n?(\d+\.\d+(?:\.\d+)?)"),
+    ("imagemagick", "imagemagick:imagemagick", b"ImageMagick ", rb"ImageMagick (\d+\.\d+\.\d+-\d+) Q\d+"),
 ]
 STRINGS = [(n, c, a, re.compile(r)) for n, c, a, r in _STRINGS]
 WINDOW = 160  # bytes on each side of an anchor the regex sees
@@ -114,7 +117,10 @@ LINKED = {
     "llvm": ("libLLVM",),
     "sqlite": ("libsqlite3.",),
     "libsodium": ("libsodium.",),
+    "imagemagick": ("libMagickCore", "libMagickWand"),
 }
+# PHP extensions built with pecl keep their build folder, named <extension>-<version>, in their debug information
+PECL = re.compile(rb"/pear-build-[A-Za-z0-9]+/([a-z][a-z0-9_]*)-(\d+\.\d+\.\d+(?:RC\d+)?)")
 # GCC's runtime libraries are built by the GCC they belong to: the compiler named in .comment is their version
 GCC_RUNTIME = re.compile(r"^lib(?:gfortran|quadmath|gomp|stdc\+\+|gcc_s|atomic|ssp|itm|asan|ubsan|tsan|lsan)[-.]")
 GCC_COMMENT = re.compile(r"GCC: \(.*?\) (\d+\.\d+\.\d+)")
@@ -158,4 +164,10 @@ def from_content(f, needed: list[str] = ()) -> list[Component]:
                     out.append(Component(name, m.group(1).decode(), "string", f"string {text!r}", vendor_product=vp))
                 break  # one version per component and file
             at = data.find(anchor, at + 1)
+    m = PECL.search(data)
+    if m:
+        name, version = m.group(1).decode(), m.group(2).decode()
+        out.append(
+            Component(name, version, "string", f"PECL build folder {name}-{version}", purl=f"pkg:pecl/{name}@{version}")
+        )
     return out

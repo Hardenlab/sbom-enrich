@@ -454,3 +454,47 @@ class Resolve(unittest.TestCase):
             main(["resolve", sbom_path, "--grype-db", db])
             [webp] = [a for a in json.loads(Path(sbom_path).read_text())["artifacts"] if a["name"] == "libwebp"]
             self.assertEqual(webp["cpes"][0]["cpe"], "cpe:2.3:a:webmproject:libwebp:1.6.0:*:*:*:*:*:*:*")
+
+
+class ProjectRules(unittest.TestCase):
+    def test_strings(self):
+        import io
+
+        got = {
+            (c.name, c.version)
+            for c in fingerprints.from_content(
+                io.BytesIO(
+                    b"\x7fELF %s (PostgreSQL) 18.7\x00 FFmpeg version n9.1-10-g918444b930 "
+                    b"/tmp/pear/temp/pear-build-defaultuserf4lf8e9se7rtfmAgNIJ/apcu-5.1.28\x00"
+                )
+            )
+        }
+        self.assertEqual(got, {("postgresql", "18.7"), ("ffmpeg", "9.1"), ("apcu", "5.1.28")})
+        linked = fingerprints.from_content(
+            io.BytesIO(b"ImageMagick 7.1.2-35 Q16-HDRI"), ["libMagickWand-7.Q16HDRI.so.10"]
+        )
+        self.assertEqual(linked, [])
+
+    def test_program_folder(self):
+        sbom = {
+            "artifacts": [
+                {
+                    "name": "postgresql",
+                    "version": "18.7",
+                    "type": "binary",
+                    "locations": [{"path": "/usr/local/bin/postgres", "annotations": {"evidence": "primary"}}],
+                },
+                {
+                    "name": "python",
+                    "version": "3.13.18",
+                    "type": "binary",
+                    "locations": [{"path": "/usr/local/bin/python3.13", "annotations": {"evidence": "primary"}}],
+                },
+            ]
+        }
+        _, prefixes = enrich.owners(sbom)
+        folders = {d for d, _ in prefixes}
+        self.assertIn("/usr/local/lib/postgresql/", folders)
+        self.assertIn("/usr/local/lib/postgres/", folders)
+        self.assertNotIn("/usr/local/lib/python/", folders)
+        self.assertIn("/usr/local/lib/python3.13/lib-dynload/", folders)
