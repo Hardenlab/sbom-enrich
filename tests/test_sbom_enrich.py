@@ -369,3 +369,88 @@ class Probe(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DockerArchive(unittest.TestCase):
+    """docker-archive: layers applied in order, whiteouts and opaque folders honoured, compressed layers read."""
+
+    @staticmethod
+    def layer(files: dict[str, bytes], compress: bool = False) -> bytes:
+        import io
+        import tarfile
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz" if compress else "w") as t:
+            for name, data in files.items():
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    def test_layers(self):
+        import io
+        import tarfile
+
+        from sbom_enrich import rootfs
+
+        layers = [
+            self.layer({"usr/bin/a": b"old a", "usr/bin/b": b"b", "opt/x/one": b"1", "opt/x/two": b"2"}),
+            self.layer(
+                {"usr/bin/a": b"new a", "usr/bin/.wh.b": b"", "opt/x/.wh..wh..opq": b"", "opt/x/three": b"3"},
+                compress=True,
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = os.path.join(tmp, "image.tar")
+            with tarfile.open(archive, "w") as t:
+                for i, data in enumerate(layers):
+                    info = tarfile.TarInfo(f"blobs/sha256/{i}")
+                    info.size = len(data)
+                    t.addfile(info, io.BytesIO(data))
+                manifest = json.dumps([{"Layers": ["blobs/sha256/0", "blobs/sha256/1"]}]).encode()
+                info = tarfile.TarInfo("manifest.json")
+                info.size = len(manifest)
+                t.addfile(info, io.BytesIO(manifest))
+            got = {}
+            for e in rootfs.walk(f"docker-archive:{archive}"):
+                with e.content() as f:
+                    got[e.path] = f.read()
+        self.assertEqual(got, {"/usr/bin/a": b"new a", "/opt/x/three": b"3"})
+
+
+class Resolve(unittest.TestCase):
+    def test_resolve_and_stdout(self):
+        import io
+        from contextlib import redirect_stdout
+
+        from sbom_enrich.__main__ import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "v.db")
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE cpes (id INTEGER PRIMARY KEY, part TEXT, vendor TEXT, product TEXT)")
+            con.execute(
+                "CREATE TABLE affected_cpe_handles (id INTEGER PRIMARY KEY, vulnerability_id INTEGER, cpe_id INTEGER)"
+            )
+            con.execute("INSERT INTO cpes VALUES (1, 'a', 'webmproject', 'libwebp')")
+            con.execute("INSERT INTO affected_cpe_handles (vulnerability_id, cpe_id) VALUES (1, 1)")
+            con.commit()
+            con.close()
+            root = os.path.join(tmp, "root")
+            os.makedirs(os.path.join(root, "opt"))
+            with open(os.path.join(root, "opt/app"), "wb") as f:
+                f.write(Path(TRUE).read_bytes() + b" libwebp-1.6.0 ")
+            sbom_path = os.path.join(tmp, "sbom.json")
+            Path(sbom_path).write_text(json.dumps({"artifacts": []}))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                main(["enrich", sbom_path, root, "--stdout"])
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["coverage"]["summary"], {"identified": 1})
+            [webp] = [a for a in result["sbom"]["artifacts"] if a["name"] == "libwebp"]
+            self.assertTrue(webp["cpes"])  # in the table already
+            webp["cpes"] = []
+            Path(sbom_path).write_text(json.dumps(result["sbom"]))
+            main(["resolve", sbom_path, "--grype-db", db])
+            [webp] = [a for a in json.loads(Path(sbom_path).read_text())["artifacts"] if a["name"] == "libwebp"]
+            self.assertEqual(webp["cpes"][0]["cpe"], "cpe:2.3:a:webmproject:libwebp:1.6.0:*:*:*:*:*:*:*")

@@ -313,3 +313,18 @@ def _coverage(files: list[FileRecord], added: list[Component], opts: Options, sb
         "embedded_sboms": sorted(sboms),
         "files": out_files,
     }
+
+
+def resolve_cpes(sbom: dict, grype_db: str) -> int:
+    """Gives a CPE to the components this tool added without one (run where Grype's database is, e.g. after an
+    enrichment made elsewhere without it). Returns how many got one."""
+    n = 0
+    with cpelib.Resolver(grype_db) as resolver:
+        for a in sbom.get("artifacts", []):
+            if not str(a.get("foundBy", "")).startswith("sbom-enrich/") or a.get("cpes") or a.get("type") != "binary":
+                continue
+            vp = resolver.vendor_product(a["name"])
+            if vp:
+                a["cpes"] = [{"cpe": cpelib.cpe(vp, a["version"]), "source": "nvd-cpe-dictionary"}]
+                n += 1
+    return n
