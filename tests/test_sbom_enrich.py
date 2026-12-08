@@ -498,3 +498,22 @@ class ProjectRules(unittest.TestCase):
         self.assertIn("/usr/local/lib/postgres/", folders)
         self.assertNotIn("/usr/local/lib/python/", folders)
         self.assertIn("/usr/local/lib/python3.13/lib-dynload/", folders)
+
+
+class UsrMerge(unittest.TestCase):
+    def test_both_names_owned(self):
+        sbom = {
+            "artifacts": [
+                {
+                    "name": "gzip",
+                    "version": "1.12-1",
+                    "type": "deb",
+                    "metadata": {"package": "gzip", "files": [{"path": "/bin/gzip"}, {"path": "/usr/lib/x/y.so"}]},
+                }
+            ]
+        }
+        owned, _ = enrich.owners(sbom)
+        for p in ("/bin/gzip", "/usr/bin/gzip", "/usr/lib/x/y.so", "/lib/x/y.so"):
+            self.assertEqual(owned[p][0], "distro", p)
+        self.assertEqual(enrich.usrmerge("/opt/x"), ("/opt/x",))
+        self.assertEqual(enrich.usrmerge("/usr/local/bin/x"), ("/usr/local/bin/x",))

@@ -57,7 +57,8 @@ def owners(sbom: dict) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str]
         md = a.get("metadata") or {}
         if a.get("type") in ("deb", "rpm", "apk", "alpm"):
             for f in md.get("files") or []:
-                owned[f["path"]] = ("distro", md.get("package", a["name"]))
+                for path in usrmerge(f["path"]):
+                    owned[path] = ("distro", md.get("package", a["name"]))
         elif a.get("type") in LANGUAGE_TYPES:
             root = md.get("sitePackagesRootPath") or ""
             for f in md.get("files") or []:
@@ -83,6 +84,20 @@ def owners(sbom: dict) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str]
                         f"{m.group(1)}/lib/libpython{m.group(2)}.so.1.0", ("binary", f"python {a['version']}")
                     )
     return owned, prefixes
+
+
+#: Merged /usr (Debian 12 and later, Fedora, ...): /bin, /sbin and /lib* are links to their /usr folders, so the
+#: package manager may record /bin/gzip for the file found at /usr/bin/gzip, or the other way round.
+USRMERGE = ("/bin/", "/sbin/", "/lib/", "/lib32/", "/lib64/", "/libx32/")
+
+
+def usrmerge(path: str) -> tuple[str, ...]:
+    """The path and its other name under a merged /usr."""
+    if path.startswith(USRMERGE):
+        return path, "/usr" + path
+    if path.startswith("/usr/") and path[4:].startswith(USRMERGE):
+        return path, path[4:]
+    return (path,)
 
 
 def _clean(p: str) -> str:
