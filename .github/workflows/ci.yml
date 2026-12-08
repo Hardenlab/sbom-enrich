@@ -1,0 +1,27 @@
+# Every push and pull request, and once a week: scripts/check.sh (ruff, bandit, tests on Python 3.11 and 3.14,
+# gitleaks on the whole history). Actions are pinned by commit.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks reads the whole history
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The private-word check needs a list kept outside the repository: skipped here.
+      - run: scripts/check.sh

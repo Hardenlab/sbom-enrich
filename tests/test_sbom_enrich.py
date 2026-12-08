@@ -8,16 +8,25 @@ import unittest
 from pathlib import Path
 
 from sbom_enrich import cpe, debian, elf, embedded, enrich, fingerprints, selfreport
-from sbom_enrich.sbom import Component, label_component, set_distro
+from sbom_enrich.sbom import label_component, set_distro
 
 TRUE = shutil.which("true")
 
 
 class DebianVersions(unittest.TestCase):
-    CASES = [
-        ("1.0", "1.0", 0), ("1.0-1", "1.0-2", -1), ("1:1.0", "2.0", 1), ("1.0~rc1", "1.0", -1),
-        ("2.41.5-0+deb13u1", "2.42-1", -1), ("2.11.0-2", "2.10.0-1", 1), ("1.0a", "1.0", 1), ("1.0+b1", "1.0", 1),
-        ("6.6+20260608-2", "6.5+20250216-2", 1), ("3.54.1-2", "3.54.1-2", 0), ("1.10", "1.9", 1), ("1.0-0", "1.0", 0),
+    CASES = [  # noqa: RUF012
+        ("1.0", "1.0", 0),
+        ("1.0-1", "1.0-2", -1),
+        ("1:1.0", "2.0", 1),
+        ("1.0~rc1", "1.0", -1),
+        ("2.41.5-0+deb13u1", "2.42-1", -1),
+        ("2.11.0-2", "2.10.0-1", 1),
+        ("1.0a", "1.0", 1),
+        ("1.0+b1", "1.0", 1),
+        ("6.6+20260608-2", "6.5+20250216-2", 1),
+        ("3.54.1-2", "3.54.1-2", 0),
+        ("1.10", "1.9", 1),
+        ("1.0-0", "1.0", 0),
     ]
 
     def test_known(self):
@@ -34,36 +43,58 @@ class DebianVersions(unittest.TestCase):
 
 
 class FixedElsewhere(unittest.TestCase):
-    TRACKER = {
-        "expat": {"CVE-1": {"releases": {
-            "trixie": {"status": "open", "repositories": {"trixie": "2.7.1-2"}},
-            "sid": {"status": "resolved", "fixed_version": "2.10.0-1", "repositories": {"sid": "2.11.0-2"}}}}},
-        "util-linux": {"CVE-2": {"releases": {
-            "trixie": {"status": "open", "repositories": {"trixie": "2.41.5-0+deb13u1"}},
-            "sid": {"status": "resolved", "fixed_version": "2.41-1"}}}},
+    TRACKER = {  # noqa: RUF012
+        "expat": {
+            "CVE-1": {
+                "releases": {
+                    "trixie": {"status": "open", "repositories": {"trixie": "2.7.1-2"}},
+                    "sid": {"status": "resolved", "fixed_version": "2.10.0-1", "repositories": {"sid": "2.11.0-2"}},
+                }
+            }
+        },
+        "util-linux": {
+            "CVE-2": {
+                "releases": {
+                    "trixie": {"status": "open", "repositories": {"trixie": "2.41.5-0+deb13u1"}},
+                    "sid": {"status": "resolved", "fixed_version": "2.41-1"},
+                }
+            }
+        },
     }
 
     @staticmethod
     def match(name, version, source, source_version=None):
         up = {"name": source, **({"version": source_version} if source_version else {})}
-        return {"artifact": {"type": "deb", "name": name, "version": version, "upstreams": [up]},
-                "vulnerability": {"id": "CVE-1" if source == "expat" else "CVE-2", "fix": {"state": "not-fixed"}}}
+        return {
+            "artifact": {"type": "deb", "name": name, "version": version, "upstreams": [up]},
+            "vulnerability": {"id": "CVE-1" if source == "expat" else "CVE-2", "fix": {"state": "not-fixed"}},
+        }
 
     def test_rebuilt_from_newer_release(self):
-        grype = {"distro": {"name": "debian", "version": "13"}, "matches": [self.match("libexpat1", "2.11.0-2", "expat")]}
+        grype = {
+            "distro": {"name": "debian", "version": "13"},
+            "matches": [self.match("libexpat1", "2.11.0-2", "expat")],
+        }
         found = debian.fixed_elsewhere(grype, self.TRACKER)
         self.assertEqual([(f["vulnerability"], f["package"]) for f in found], [("CVE-1", "libexpat1")])
         self.assertIn("sid fixed this in 2.10.0-1", found[0]["why"])
 
     def test_release_own_build_keeps_its_verdict(self):
         # the trixie build is numbered above sid's fix but is trixie's own package: not claimed
-        grype = {"distro": {"name": "debian", "version": "13"}, "matches": [
-            self.match("login", "1:4.16.0-2+really2.41.5-0+deb13u1", "util-linux", "2.41.5-0+deb13u1"),
-            self.match("libexpat1", "2.7.1-2", "expat")]}
+        grype = {
+            "distro": {"name": "debian", "version": "13"},
+            "matches": [
+                self.match("login", "1:4.16.0-2+really2.41.5-0+deb13u1", "util-linux", "2.41.5-0+deb13u1"),
+                self.match("libexpat1", "2.7.1-2", "expat"),
+            ],
+        }
         self.assertEqual(debian.fixed_elsewhere(grype, self.TRACKER), [])
 
     def test_older_than_fix(self):
-        grype = {"distro": {"name": "debian", "version": "13"}, "matches": [self.match("libexpat1", "2.9.0-1", "expat")]}
+        grype = {
+            "distro": {"name": "debian", "version": "13"},
+            "matches": [self.match("libexpat1", "2.9.0-1", "expat")],
+        }
         self.assertEqual(debian.fixed_elsewhere(grype, self.TRACKER), [])
 
 
@@ -73,12 +104,20 @@ class Cpe(unittest.TestCase):
         self.db = os.path.join(self.tmp.name, "vulnerability.db")
         con = sqlite3.connect(self.db)
         con.execute("CREATE TABLE cpes (id INTEGER PRIMARY KEY, part TEXT, vendor TEXT, product TEXT)")
-        con.execute("CREATE TABLE affected_cpe_handles (id INTEGER PRIMARY KEY, vulnerability_id INTEGER, cpe_id INTEGER)")
-        rows = [(1, "a", "webmproject", "libwebp"), (2, "a", "harfbuzz_project", "harfbuzz"), (3, "a", "golang", "tiff"),
-                (4, "a", "libtiff", "libtiff")]
+        con.execute(
+            "CREATE TABLE affected_cpe_handles (id INTEGER PRIMARY KEY, vulnerability_id INTEGER, cpe_id INTEGER)"
+        )
+        rows = [
+            (1, "a", "webmproject", "libwebp"),
+            (2, "a", "harfbuzz_project", "harfbuzz"),
+            (3, "a", "golang", "tiff"),
+            (4, "a", "libtiff", "libtiff"),
+        ]
         con.executemany("INSERT INTO cpes VALUES (?, ?, ?, ?)", rows)
-        con.executemany("INSERT INTO affected_cpe_handles (vulnerability_id, cpe_id) VALUES (?, ?)",
-                        [(1, 1), (2, 2), (3, 3), (4, 4), (5, 4)])
+        con.executemany(
+            "INSERT INTO affected_cpe_handles (vulnerability_id, cpe_id) VALUES (?, ?)",
+            [(1, 1), (2, 2), (3, 3), (4, 4), (5, 4)],
+        )
         con.commit()
         con.close()
 
@@ -87,13 +126,15 @@ class Cpe(unittest.TestCase):
 
     def test_vendor_from_database(self):
         r = cpe.Resolver(self.db)
+        self.addCleanup(r.close)
         self.assertEqual(r.vendor_product("libwebp"), "webmproject:libwebp")
         self.assertEqual(r.vendor_product("HarfBuzz"), "harfbuzz_project:harfbuzz")
         self.assertEqual(r.vendor_product("libtiff"), "libtiff:libtiff")
         self.assertIsNone(r.vendor_product("libimagequant"))
 
     def test_table_first(self):
-        self.assertEqual(cpe.Resolver(self.db).vendor_product("Little CMS 2"), "littlecms:little_cms")
+        with cpe.Resolver(self.db) as r:
+            self.assertEqual(r.vendor_product("Little CMS 2"), "littlecms:little_cms")
         self.assertEqual(cpe.Resolver(None).vendor_product("ffmpeg"), "ffmpeg:ffmpeg")
 
     def test_spellings(self):
@@ -105,37 +146,63 @@ class Cpe(unittest.TestCase):
 
 
 class Embedded(unittest.TestCase):
-    PILLOW = {"bomFormat": "CycloneDX", "components": [
-        {"name": "PIL._imaging", "version": "13.0.0", "purl": "pkg:pypi/pillow@13.0.0#c-ext/PIL._imaging"},
-        {"name": "pillow", "version": "13.0.0", "purl": "pkg:pypi/pillow@13.0.0"},
-        {"name": "FreeType", "version": "2.14.3"},
-        {"name": "pybind11", "version": None},
-        {"name": "libXau", "version": "1.0.9-3.el8", "purl": "pkg:rpm/almalinux/libXau@1.0.9-3.el8"},
-        {"name": "hf-xet", "version": "1.8.0", "purl": "pkg:cargo/hf-xet@1.8.0?download_url=file:///x"},
-        {"name": "anyhow", "version": "1.0.103", "purl": "pkg:cargo/anyhow@1.0.103"},
-    ]}
+    PILLOW = {  # noqa: RUF012
+        "bomFormat": "CycloneDX",
+        "components": [
+            {"name": "PIL._imaging", "version": "13.0.0", "purl": "pkg:pypi/pillow@13.0.0#c-ext/PIL._imaging"},
+            {"name": "pillow", "version": "13.0.0", "purl": "pkg:pypi/pillow@13.0.0"},
+            {"name": "FreeType", "version": "2.14.3"},
+            {"name": "pybind11", "version": None},
+            {"name": "libXau", "version": "1.0.9-3.el8", "purl": "pkg:rpm/almalinux/libXau@1.0.9-3.el8"},
+            {"name": "hf-xet", "version": "1.8.0", "purl": "pkg:cargo/hf-xet@1.8.0?download_url=file:///x"},
+            {"name": "anyhow", "version": "1.0.103", "purl": "pkg:cargo/anyhow@1.0.103"},
+        ],
+    }
 
     def test_cyclonedx_in_wheel(self):
         path = "/usr/lib/python3/dist-packages/pillow-13.0.0.dist-info/sboms/pillow.cdx.json"
         self.assertTrue(embedded.is_sbom(path, 100))
         got = {(c.name, c.type, c.purl) for c in embedded.components(path, json.dumps(self.PILLOW).encode())}
-        self.assertEqual(got, {
-            ("FreeType", "binary", ""),
-            ("libXau", "rpm", "pkg:rpm/almalinux/libXau@1.0.9-3.el8?distro=almalinux-8"),
-            ("anyhow", "rust-crate", "pkg:cargo/anyhow@1.0.103"),
-        })
+        self.assertEqual(
+            got,
+            {
+                ("FreeType", "binary", ""),
+                ("libXau", "rpm", "pkg:rpm/almalinux/libXau@1.0.9-3.el8?distro=almalinux-8"),
+                ("anyhow", "rust-crate", "pkg:cargo/anyhow@1.0.103"),
+            },
+        )
 
     def test_build_sbom_with_files(self):
-        doc = {"bomFormat": "CycloneDX", "components": [{"name": "ffmpeg", "version": "9.1", "cpe": "cpe:2.3:a:ffmpeg:ffmpeg:9.1:*:*:*:*:*:*:*",
-               "evidence": {"occurrences": [{"location": "/usr/lib/ffmpeg/"}]}}]}
+        doc = {
+            "bomFormat": "CycloneDX",
+            "components": [
+                {
+                    "name": "ffmpeg",
+                    "version": "9.1",
+                    "cpe": "cpe:2.3:a:ffmpeg:ffmpeg:9.1:*:*:*:*:*:*:*",
+                    "evidence": {"occurrences": [{"location": "/usr/lib/ffmpeg/"}]},
+                }
+            ],
+        }
         [c] = embedded.components("/usr/share/sbom/hardenlab.cdx.json", json.dumps(doc).encode())
         self.assertEqual((c.method, c.locations), ("build", ["/usr/lib/ffmpeg/"]))
 
     def test_spdx(self):
-        doc = {"spdxVersion": "SPDX-2.3", "documentDescribes": ["SPDXRef-root"], "packages": [
-            {"SPDXID": "SPDXRef-root", "name": "app", "versionInfo": "1"},
-            {"SPDXID": "SPDXRef-z", "name": "zlib", "versionInfo": "1.3.1",
-             "externalRefs": [{"referenceType": "cpe23Type", "referenceLocator": "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*"}]}]}
+        doc = {
+            "spdxVersion": "SPDX-2.3",
+            "documentDescribes": ["SPDXRef-root"],
+            "packages": [
+                {"SPDXID": "SPDXRef-root", "name": "app", "versionInfo": "1"},
+                {
+                    "SPDXID": "SPDXRef-z",
+                    "name": "zlib",
+                    "versionInfo": "1.3.1",
+                    "externalRefs": [
+                        {"referenceType": "cpe23Type", "referenceLocator": "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*"}
+                    ],
+                },
+            ],
+        }
         [c] = embedded.components("/opt/app/app.spdx.json", json.dumps(doc).encode())
         self.assertEqual((c.name, c.cpe), ("zlib", "cpe:2.3:a:zlib:zlib:1.3.1:*:*:*:*:*:*:*"))
 
@@ -166,7 +233,9 @@ class Fingerprints(unittest.TestCase):
         self.assertEqual(got, {("s6", "2.13.2.0")})
 
     def test_gcc_runtime(self):
-        [c] = fingerprints.from_comment("/x/libgfortran-040039e1.so.5.0.0", ["GCC: (GNU) 14.2.1 20240801 (Red Hat 14.2.1-1)"])
+        [c] = fingerprints.from_comment(
+            "/x/libgfortran-040039e1.so.5.0.0", ["GCC: (GNU) 14.2.1 20240801 (Red Hat 14.2.1-1)"]
+        )
         self.assertEqual((c.name, c.version, c.vendor_product), ("gcc", "14.2.1", "gnu:gcc"))
         self.assertEqual(fingerprints.from_comment("/x/libfoo.so", ["GCC: (GNU) 14.2.1"]), [])
 
@@ -204,13 +273,31 @@ class Run(unittest.TestCase):
         (root / "opt/app/app").write_bytes(elf_bytes + b"OpenSSL 1.1.1k  25 Mar 2021")
         (root / "usr/bin").mkdir(parents=True)
         (root / "usr/bin/true").write_bytes(elf_bytes)
-        files = ["pillow.libs/libfreetype-57f805ba.so.6.20.6", "pillow.libs/libmystery-12345678.so.1",
-                 "pillow-13.0.0.dist-info/sboms/pillow.cdx.json"]
-        self.sbom = {"distro": {"id": "debian", "versionID": "13"}, "artifacts": [
-            {"name": "coreutils", "version": "9.7-3", "type": "deb", "metadata": {"package": "coreutils", "files": [{"path": "/usr/bin/true"}]}},
-            {"name": "pillow", "version": "13.0.0", "type": "python",
-             "metadata": {"sitePackagesRootPath": "/usr/lib/python3/dist-packages", "files": [{"path": f} for f in files]}},
-        ]}
+        files = [
+            "pillow.libs/libfreetype-57f805ba.so.6.20.6",
+            "pillow.libs/libmystery-12345678.so.1",
+            "pillow-13.0.0.dist-info/sboms/pillow.cdx.json",
+        ]
+        self.sbom = {
+            "distro": {"id": "debian", "versionID": "13"},
+            "artifacts": [
+                {
+                    "name": "coreutils",
+                    "version": "9.7-3",
+                    "type": "deb",
+                    "metadata": {"package": "coreutils", "files": [{"path": "/usr/bin/true"}]},
+                },
+                {
+                    "name": "pillow",
+                    "version": "13.0.0",
+                    "type": "python",
+                    "metadata": {
+                        "sitePackagesRootPath": "/usr/lib/python3/dist-packages",
+                        "files": [{"path": f} for f in files],
+                    },
+                },
+            ],
+        }
         self.root = str(root)
 
     def tearDown(self):
@@ -236,8 +323,14 @@ class Run(unittest.TestCase):
     def test_self_report_and_labels(self):
         probe = Path(self.tmp.name) / "probe.json"
         path = "/usr/lib/python3/dist-packages/pillow.libs/libmystery-12345678.so.1"
-        probe.write_text(json.dumps([{"name": "mystery", "version": "2.0", "module": "native mystery_version", "files": [path]},
-                                     {"module": "h5py", "error": "ImportError: x"}]))
+        probe.write_text(
+            json.dumps(
+                [
+                    {"name": "mystery", "version": "2.0", "module": "native mystery_version", "files": [path]},
+                    {"module": "h5py", "error": "ImportError: x"},
+                ]
+            )
+        )
         comps, errors = selfreport.load(str(probe))
         self.assertEqual(len(errors), 1)
         label = label_component("ffmpeg", "n9.1-10-g918444b930", cpe.Resolver(None))
@@ -250,7 +343,9 @@ class Run(unittest.TestCase):
         self.assertEqual((ffmpeg["version"], ffmpeg["cpes"][0]["cpe"].split(":")[3]), ("9.1", "ffmpeg"))
 
     def test_already_in_sbom_is_not_added(self):
-        self.sbom["artifacts"].append({"name": "anyhow", "version": "1.0.103", "type": "rust-crate", "purl": "pkg:cargo/anyhow@1.0.103"})
+        self.sbom["artifacts"].append(
+            {"name": "anyhow", "version": "1.0.103", "type": "rust-crate", "purl": "pkg:cargo/anyhow@1.0.103"}
+        )
         enrich.run(self.sbom, self.root, enrich.Options())
         self.assertEqual(sum(a["name"] == "anyhow" for a in self.sbom["artifacts"]), 1)
 
@@ -265,7 +360,9 @@ class Distro(unittest.TestCase):
 class Probe(unittest.TestCase):
     def test_probe_runs_on_this_python(self):
         """probe.py runs where nothing is installed and prints a JSON list."""
-        out = subprocess.run(["python3", "-I", selfreport.PROBE], capture_output=True, text=True, timeout=600)
+        out = subprocess.run(
+            ["python3", "-I", "-"], input=selfreport.probe_source(), capture_output=True, text=True, timeout=600
+        )
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertIsInstance(json.loads(out.stdout), list)
 

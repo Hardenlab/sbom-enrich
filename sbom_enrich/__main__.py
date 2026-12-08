@@ -1,17 +1,17 @@
 """sbom-enrich command line.
 
-    sbom-enrich enrich <sbom.json> <rootfs: tar file, "-" for a tar on stdin, or a directory> [options]
-        rewrites the Syft JSON SBOM (or writes --output) with the components found; --coverage writes the report
-        --grype-db <vulnerability.db>   resolve NVD vendor:product names from Grype's database
-        --online                        ask debuginfod for build IDs; tell third-party .debs from Debian's archive
-        --cache-dir <dir>               keep the online answers between runs
-        --self-report <probe output>    versions the libraries reported (see `sbom-enrich probe`)
-        --distro <debian:12>            the image's real distribution, when /etc/os-release is wrong
-        --add <name>=<version>[@<path>] a component nothing else recognises (e.g. from an image label)
-    sbom-enrich probe
-        prints probe.py, to run with the image's Python in an isolated container (python3 -I - < probe.py)
-    sbom-enrich fixed-elsewhere <grype.json> [--cache-dir <dir>]
-        prints, as JSON, the findings on Debian packages a newer Debian release has fixed at the installed version
+sbom-enrich enrich <sbom.json> <rootfs: tar file, "-" for a tar on stdin, or a directory> [options]
+    rewrites the Syft JSON SBOM (or writes --output) with the components found; --coverage writes the report
+    --grype-db <vulnerability.db>   resolve NVD vendor:product names from Grype's database
+    --online                        ask debuginfod for build IDs; tell third-party .debs from Debian's archive
+    --cache-dir <dir>               keep the online answers between runs
+    --self-report <probe output>    versions the libraries reported (see `sbom-enrich probe`)
+    --distro <debian:12>            the image's real distribution, when /etc/os-release is wrong
+    --add <name>=<version>[@<path>] a component nothing else recognises (e.g. from an image label)
+sbom-enrich probe
+    prints probe.py, to run with the image's Python in an isolated container (python3 -I - < probe.py)
+sbom-enrich fixed-elsewhere <grype.json> [--cache-dir <dir>]
+    prints, as JSON, the findings on Debian packages a newer Debian release has fixed at the installed version
 """
 
 import argparse
@@ -20,7 +20,7 @@ import os
 import sys
 
 from . import __version__, cpe, debian, debuginfod, enrich, selfreport
-from .sbom import Component, label_component, set_distro
+from .sbom import label_component, set_distro
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -45,10 +45,12 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
 
     if a.cmd == "probe":
-        sys.stdout.write(open(selfreport.PROBE).read())
+        sys.stdout.write(selfreport.probe_source())
         return 0
     if a.cmd == "fixed-elsewhere":
-        found = debian.fixed_elsewhere(json.load(open(a.grype)), debian.load_tracker(a.cache_dir))
+        with open(a.grype) as fh:
+            grype = json.load(fh)
+        found = debian.fixed_elsewhere(grype, debian.load_tracker(a.cache_dir))
         json.dump(found, sys.stdout, indent=1)
         print()
         return 0
@@ -57,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         sbom = json.load(fh)
     if a.distro:
         set_distro(sbom, a.distro)
-    resolver = cpe.Resolver(a.grype_db)
+    resolver = cpe.Resolver(None)  # labels: the table is enough; enrich.run opens the database itself
     opts = enrich.Options(grype_db=a.grype_db)
     for spec in a.add:
         name, _, rest = spec.partition("=")
@@ -82,9 +84,15 @@ def main(argv: list[str] | None = None) -> int:
         with open(a.coverage, "w") as fh:
             json.dump(report, fh, indent=1)
     s = report["summary"]
-    print(f"sbom-enrich: {sum(s.values())} ELF files: " + ", ".join(f"{k} {v}" for k, v in sorted(s.items())), file=sys.stderr)
-    print(f"sbom-enrich: {report['added']} components added; methods: " +
-          ", ".join(f"{k} {v}" for k, v in sorted(report["methods"].items())), file=sys.stderr)
+    print(
+        f"sbom-enrich: {sum(s.values())} ELF files: " + ", ".join(f"{k} {v}" for k, v in sorted(s.items())),
+        file=sys.stderr,
+    )
+    print(
+        f"sbom-enrich: {report['added']} components added; methods: "
+        + ", ".join(f"{k} {v}" for k, v in sorted(report["methods"].items())),
+        file=sys.stderr,
+    )
     for err in errors:
         print(f"sbom-enrich: self-report {err['module']}: {err['error']}", file=sys.stderr)
     return 0

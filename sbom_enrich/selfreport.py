@@ -5,18 +5,21 @@ harm: no network, an unprivileged user, a read-only file system, limited memory 
 example:
 
     docker run --rm --network none --user 65534:65534 --read-only --tmpfs /tmp -e HOME=/tmp --memory 2g \\
-      --entrypoint python3 -v "$(sbom-enrich probe-path):/probe.py:ro" <image> -I /probe.py > self-report.json
+      -i --entrypoint python3 <image> -I - < <(sbom-enrich probe) > self-report.json
 
 Only where running the image is acceptable: at build time, by whoever builds it. A scanner of someone else's
 running services should rather use the result the builder published.
 """
 
 import json
-import os
+from importlib import resources
 
 from .sbom import Component
 
-PROBE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe.py")
+
+def probe_source() -> str:
+    """probe.py's source (read as a resource: it works from a wheel used as a zip archive too)."""
+    return resources.files(__package__).joinpath("probe.py").read_text()
 
 
 def load(path: str) -> tuple[list[Component], list[dict]]:
@@ -28,7 +31,13 @@ def load(path: str) -> tuple[list[Component], list[dict]]:
         if "error" in item:
             errors.append(item)
             continue
-        comps.append(Component(item["name"], item["version"], "self-report",
-                               f"{item['module']} reports {item['name']} {item['version']}",
-                               locations=list(item.get("files") or [])))
+        comps.append(
+            Component(
+                item["name"],
+                item["version"],
+                "self-report",
+                f"{item['module']} reports {item['name']} {item['version']}",
+                locations=list(item.get("files") or []),
+            )
+        )
     return comps, errors

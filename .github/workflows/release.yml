@@ -1,0 +1,39 @@
+# A tag v<version> (the version in sbom_enrich/__init__.py): the checks, then the wheel, its build provenance
+# attestation and a GitHub release with the wheel and its SHA-256. Users pin the release's URL and SHA-256.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # the release
+      id-token: write # the attestation
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: scripts/check.sh
+      - name: Build the wheel (the tag must match the package's version)
+        run: |
+          version=$(python3 -I -c 'import re; print(re.search(r"__version__ = \"(.+)\"", open("sbom_enrich/__init__.py").read())[1])')
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME, package version $version"; exit 1; }
+          uv build --wheel --out-dir dist
+          cd dist && sha256sum ./*.whl > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.whl
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.whl dist/SHA256SUMS --title "$GITHUB_REF_NAME" --notes "Wheel and SHA-256; build provenance: gh attestation verify <wheel> --repo $GITHUB_REPOSITORY"

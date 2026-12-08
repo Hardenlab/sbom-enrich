@@ -56,18 +56,18 @@ def _walk_dir(root: str) -> Iterator[Entry]:
             except OSError:
                 continue
             path = "/" + os.path.relpath(full, root)
-            yield Entry(path, size, head, lambda full=full: open(full, "rb"))
+            yield Entry(path, size, head, lambda full=full: open(full, "rb"))  # noqa: SIM115 (closed by Entry.content)
 
 
 def _walk_tar(source: str) -> Iterator[Entry]:
     import sys
 
-    stream = sys.stdin.buffer if source == "-" else open(source, "rb")
+    stream = sys.stdin.buffer if source == "-" else open(source, "rb")  # noqa: SIM115 (read to the end below)
     with tarfile.open(fileobj=stream, mode="r|") as tar:
         for member in tar:
             if not member.isreg():
                 continue
-            path = "/" + member.name.lstrip("./")
+            path = "/" + member.name.removeprefix("./").lstrip("/")
             f = tar.extractfile(member)
             head = f.read(HEAD)
             spooled: list[IO[bytes]] = []
@@ -75,7 +75,7 @@ def _walk_tar(source: str) -> Iterator[Entry]:
             def opener(f=f, head=head, spooled=spooled):
                 # a tar stream can be read once: the first caller copies the rest of the member to a seekable file
                 if not spooled:
-                    s = tempfile.SpooledTemporaryFile(max_size=SPOOL)
+                    s = tempfile.SpooledTemporaryFile(max_size=SPOOL)  # noqa: SIM115 (closed after the entry)
                     s.write(head)
                     shutil.copyfileobj(f, s, 1 << 20)
                     spooled.append(s)

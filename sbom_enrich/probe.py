@@ -58,25 +58,42 @@ def recipes():
         ("zmq", lambda m: [("libzmq", m.zmq_version(), _libs(m, r"^libzmq"))]),
         ("numpy", lambda m: [(_blas(m)[0], _blas(m)[1], _libs(m, r"openblas"))]),
         ("scipy", lambda m: [(_blas(m)[0], _blas(m)[1], _libs(m, r"openblas"))]),
-        ("cryptography.hazmat.backends.openssl.backend",
-         lambda m: [("openssl", m.backend.openssl_version_text().split()[1],
-                     _libs(sys.modules["cryptography"], r"^_rust|^libssl|^libcrypto"))]),
+        (
+            "cryptography.hazmat.backends.openssl.backend",
+            lambda m: [
+                (
+                    "openssl",
+                    m.backend.openssl_version_text().split()[1],
+                    _libs(sys.modules["cryptography"], r"^_rust|^libssl|^libcrypto"),
+                )
+            ],
+        ),
         ("PIL.features", _pillow),
         ("cv2", lambda m: [("opencv", m.__version__, _libs(m, r"^cv2|^libopencv"))]),
         ("av", _pyav),
-        ("lxml.etree", lambda m: [("libxml2", ".".join(map(str, m.LIBXML_VERSION)), _libs(sys.modules["lxml"], r"etree")),
-                                  ("libxslt", ".".join(map(str, m.LIBXSLT_VERSION)), _libs(sys.modules["lxml"], r"etree"))]),
+        (
+            "lxml.etree",
+            lambda m: [
+                ("libxml2", ".".join(map(str, m.LIBXML_VERSION)), _libs(sys.modules["lxml"], r"etree")),
+                ("libxslt", ".".join(map(str, m.LIBXSLT_VERSION)), _libs(sys.modules["lxml"], r"etree")),
+            ],
+        ),
         ("psycopg2", lambda m: [("postgresql", _pg(m.__libpq_version__), _libs(m, r"^libpq|^_psycopg"))]),
     ]
 
 
 def _pillow(m):
     features = {  # Pillow feature -> (component, its files)
-        "freetype2": ("freetype", r"^libfreetype"), "littlecms2": ("little cms", r"^liblcms"),
-        "webp": ("libwebp", r"^libwebp|^libsharpyuv|^_webp\."), "libtiff": ("libtiff", r"^libtiff"),
-        "libjpeg_turbo": ("libjpeg-turbo", r"^libjpeg|^libturbojpeg"), "zlib": ("zlib", r"^libz[-.]"),
-        "harfbuzz": ("harfbuzz", r"^libharfbuzz"), "avif": ("libavif", r"^libavif|^_avif\."),
-        "libimagequant": ("libimagequant", r"^libimagequant"), "raqm": ("raqm", r"^libraqm"),
+        "freetype2": ("freetype", r"^libfreetype"),
+        "littlecms2": ("little cms", r"^liblcms"),
+        "webp": ("libwebp", r"^libwebp|^libsharpyuv|^_webp\."),
+        "libtiff": ("libtiff", r"^libtiff"),
+        "libjpeg_turbo": ("libjpeg-turbo", r"^libjpeg|^libturbojpeg"),
+        "zlib": ("zlib", r"^libz[-.]"),
+        "harfbuzz": ("harfbuzz", r"^libharfbuzz"),
+        "avif": ("libavif", r"^libavif|^_avif\."),
+        "libimagequant": ("libimagequant", r"^libimagequant"),
+        "raqm": ("raqm", r"^libraqm"),
         "fribidi": ("fribidi", r"^libfribidi"),
     }
     out = []
@@ -84,7 +101,7 @@ def _pillow(m):
         try:
             version = m.version(feature)
         except Exception:
-            continue
+            version = None
         if version:
             out.append((name, version, _libs(m, pattern)))
     return out
@@ -185,8 +202,12 @@ def _ask_library(path):
     import ctypes
 
     class DlInfo(ctypes.Structure):
-        _fields_ = [("fname", ctypes.c_char_p), ("fbase", ctypes.c_void_p), ("sname", ctypes.c_char_p),
-                    ("saddr", ctypes.c_void_p)]
+        _fields_ = [
+            ("fname", ctypes.c_char_p),
+            ("fbase", ctypes.c_void_p),
+            ("sname", ctypes.c_char_p),
+            ("saddr", ctypes.c_void_p),
+        ]
 
     lib = ctypes.CDLL(path, mode=getattr(os, "RTLD_LAZY", 1) | ctypes.RTLD_LOCAL)
     libc = ctypes.CDLL(None)
@@ -197,8 +218,11 @@ def _ask_library(path):
         except AttributeError:
             continue
         info = DlInfo()
-        if not libc.dladdr(ctypes.cast(fn, ctypes.c_void_p), ctypes.byref(info)) or not info.fname or \
-                os.path.realpath(info.fname.decode()) != path:
+        if (
+            not libc.dladdr(ctypes.cast(fn, ctypes.c_void_p), ctypes.byref(info))
+            or not info.fname
+            or os.path.realpath(info.fname.decode()) != path
+        ):
             continue  # defined in a library this one loads, not in this one
         version = _call(fn, kind, path)
         if version and pattern:
@@ -261,7 +285,9 @@ def native():
                 signal.alarm(30)
                 data = json.dumps(_ask_library(path)).encode()
             except BaseException as e:
-                data = json.dumps([{"module": "native " + path, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}]).encode()
+                data = json.dumps(
+                    [{"module": "native " + path, "error": "%s: %s" % (type(e).__name__, str(e)[:200])}]
+                ).encode()
             with os.fdopen(w, "wb") as fh:
                 fh.write(data)
             os._exit(0)
@@ -270,7 +296,9 @@ def native():
             data = fh.read()
         os.waitpid(pid, 0)
         try:
-            results += [x for x in json.loads(data) if "error" not in x or "cannot open shared object" not in x["error"]]
+            results += [
+                x for x in json.loads(data) if "error" not in x or "cannot open shared object" not in x["error"]
+            ]
         except ValueError:
             results.append({"module": "native " + path, "error": "the library crashed the process when loaded"})
     return results

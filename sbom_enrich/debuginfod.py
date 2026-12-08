@@ -21,7 +21,9 @@ SERVER = "https://debuginfod.elfutils.org"  # federates Debian, Ubuntu, Fedora, 
 USER_AGENT = "sbom-enrich (debuginfod lookup)"
 TIMEOUT = 20
 # .../debian-debug/main/z/zlib/zlib1g-dbgsym_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb
-DEB = re.compile(r"/(?:debian|ubuntu)[^/]*/(?:pool/)?[a-z-]+/(?:lib)?[a-z0-9]/([^/]+)/([^/_]+?)-dbg(?:sym)?_([^_]+)_([a-z0-9]+)\.d?deb$")
+DEB = re.compile(
+    r"/(?:debian|ubuntu)[^/]*/(?:pool/)?[a-z-]+/(?:lib)?[a-z0-9]/([^/]+)/([^/_]+?)-dbg(?:sym)?_([^_]+)_([a-z0-9]+)\.d?deb$"
+)
 DEB_RELEASE = re.compile(r"[+~]deb(\d+)u\d+")
 
 
@@ -38,7 +40,7 @@ class Lookup:
         """build ID -> archive path on the server ("" when not found)."""
         todo = sorted({b for b in build_ids if b and b not in self.cache})
         with ThreadPoolExecutor(8) as pool:
-            for b, archive in zip(todo, pool.map(self._ask, todo)):
+            for b, archive in zip(todo, pool.map(self._ask, todo), strict=True):
                 if archive is not None:  # None: the server could not be asked; try again next time
                     self.cache[b] = archive
         if self.cache_path:
@@ -47,10 +49,13 @@ class Lookup:
         return {b: self.cache.get(b, "") for b in build_ids}
 
     def _ask(self, build_id: str) -> str | None:
-        req = urllib.request.Request(f"{self.server}/buildid/{build_id}/debuginfo", method="HEAD",
-                                     headers={"User-Agent": USER_AGENT})
+        if not self.server.startswith("https://"):
+            raise ValueError(f"debuginfod server must be https: {self.server}")
+        req = urllib.request.Request(  # noqa: S310 (https checked above)
+            f"{self.server}/buildid/{build_id}/debuginfo", method="HEAD", headers={"User-Agent": USER_AGENT}
+        )
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310
                 return r.headers.get("X-DEBUGINFOD-ARCHIVE", "") or "(found)"
         except urllib.error.HTTPError as e:
             return "" if e.code in (400, 404) else None
@@ -67,8 +72,17 @@ def component(archive: str, default_distro: str) -> Component | None:
     source, package, version, arch = m.groups()
     family = "ubuntu" if "/ubuntu" in archive else "debian"
     rel = DEB_RELEASE.search(version)
-    release = rel.group(1) if rel and family == "debian" else (
-        default_distro.partition(":")[2] if default_distro.startswith(family + ":") else "")
+    release = (
+        rel.group(1)
+        if rel and family == "debian"
+        else (default_distro.partition(":")[2] if default_distro.startswith(family + ":") else "")
+    )
     qualifiers = f"arch={arch}&upstream={source}" + (f"&distro={family}-{release}" if release else "")
-    return Component(package, version, "debuginfod", f"build ID of {package} {version} ({os.path.basename(archive)})",
-                     type="deb", purl=f"pkg:deb/{family}/{package}@{version}?{qualifiers}")
+    return Component(
+        package,
+        version,
+        "debuginfod",
+        f"build ID of {package} {version} ({os.path.basename(archive)})",
+        type="deb",
+        purl=f"pkg:deb/{family}/{package}@{version}?{qualifiers}",
+    )

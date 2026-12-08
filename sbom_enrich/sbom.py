@@ -56,7 +56,13 @@ def artifact(c: Component, evidence: dict[str, str]) -> dict:
     locations = [
         {"path": p, "accessPath": p, "annotations": {"evidence": "primary", "sbom-enrich": f"{c.method}: {ev}"}}
         for p, ev in sorted(evidence.items())
-    ] or [{"path": "/", "accessPath": "/", "annotations": {"evidence": "primary", "sbom-enrich": f"{c.method}: {c.evidence}"}}]
+    ] or [
+        {
+            "path": "/",
+            "accessPath": "/",
+            "annotations": {"evidence": "primary", "sbom-enrich": f"{c.method}: {c.evidence}"},
+        }
+    ]
     return {
         "id": f"sbom-enrich-{digest}",
         "name": c.name,

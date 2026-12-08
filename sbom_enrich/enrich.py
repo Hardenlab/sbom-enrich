@@ -17,7 +17,7 @@ Grype checks it like any other; the coverage report lists every ELF file, how it
 """
 
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -72,7 +72,9 @@ def owners(sbom: dict) -> tuple[dict[str, tuple[str, str]], list[tuple[str, str]
                 m = re.match(r"^(.*)/bin/python(\d+\.\d+)$", loc["path"])
                 if a["name"] == "python" and m:
                     prefixes.append((f"{m.group(1)}/lib/python{m.group(2)}/lib-dynload/", f"python {a['version']}"))
-                    owned.setdefault(f"{m.group(1)}/lib/libpython{m.group(2)}.so.1.0", ("binary", f"python {a['version']}"))
+                    owned.setdefault(
+                        f"{m.group(1)}/lib/libpython{m.group(2)}.so.1.0", ("binary", f"python {a['version']}")
+                    )
     return owned, prefixes
 
 
@@ -89,7 +91,11 @@ def _clean(p: str) -> str:
 
 def run(sbom: dict, source: str, opts: Options) -> dict:
     """Adds the components found to sbom (in place); returns the coverage report."""
-    resolver = cpelib.Resolver(opts.grype_db)
+    with cpelib.Resolver(opts.grype_db) as resolver:
+        return _run(sbom, source, opts, resolver)
+
+
+def _run(sbom: dict, source: str, opts: Options, resolver: cpelib.Resolver) -> dict:
     owned, prefixes = owners(sbom)
     files: list[FileRecord] = []
     sboms: dict[str, list[Component]] = {}  # SBOM path -> its components
@@ -128,7 +134,7 @@ def run(sbom: dict, source: str, opts: Options) -> dict:
     if opts.debuginfod:
         distro = sbom.get("distro") or {}
         default = f"{distro.get('id', '')}:{distro.get('versionID', '')}"
-        todo = [r for r in files if r.build_id and (r.vendored or r.category == "unowned" and not r.components)]
+        todo = [r for r in files if r.build_id and (r.vendored or (r.category == "unowned" and not r.components))]
         found = opts.debuginfod.archives([r.build_id for r in todo])
         for r in todo:
             archive = found.get(r.build_id)
@@ -152,7 +158,7 @@ def run(sbom: dict, source: str, opts: Options) -> dict:
         if c.key() not in merged:
             merged[c.key()] = (c, {path: c.evidence})
     added = []
-    for key, (c, where) in sorted(merged.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+    for _key, (c, where) in sorted(merged.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         if _already(c, have):
             continue
         sbom.setdefault("artifacts", []).append(artifact(c, where))
@@ -165,12 +171,24 @@ def _note_component(note: dict, path: str) -> Component:
     os_id = (note.get("os") or "").lower()
     evidence = f"package note {kind} {name} {version}"
     if kind == "deb" and os_id in ("debian", "ubuntu"):
-        return Component(name, version, "package-note", evidence, type="deb",
-                         purl=f"pkg:deb/{os_id}/{name}@{version}?upstream={name}")
+        return Component(
+            name,
+            version,
+            "package-note",
+            evidence,
+            type="deb",
+            purl=f"pkg:deb/{os_id}/{name}@{version}?upstream={name}",
+        )
     if kind == "rpm" and os_id:
         rel = note.get("osVersion", "")
-        return Component(name, version, "package-note", evidence, type="rpm",
-                         purl=f"pkg:rpm/{os_id}/{name}@{version}" + (f"?distro={os_id}-{rel}" if rel else ""))
+        return Component(
+            name,
+            version,
+            "package-note",
+            evidence,
+            type="rpm",
+            purl=f"pkg:rpm/{os_id}/{name}@{version}" + (f"?distro={os_id}-{rel}" if rel else ""),
+        )
     return Component(name, version, "package-note", evidence)
 
 
@@ -199,9 +217,18 @@ def _attach(c: Component, locations: list[str], by_path: dict[str, FileRecord]) 
 
 
 # library file stems for component names that don't contain them
-STEMS = {"little cms": ["lcms"], "little cms 2": ["lcms"], "libjpeg / libjpeg-turbo": ["jpeg", "turbojpeg"],
-         "libjpeg-turbo": ["jpeg", "turbojpeg"], "openjpeg": ["openjp2"], "libwebp": ["webp", "sharpyuv"],
-         "zlib": ["z"], "libxau": ["xau"], "libxcb": ["xcb"], "libgomp": ["gomp"]}
+STEMS = {
+    "little cms": ["lcms"],
+    "little cms 2": ["lcms"],
+    "libjpeg / libjpeg-turbo": ["jpeg", "turbojpeg"],
+    "libjpeg-turbo": ["jpeg", "turbojpeg"],
+    "openjpeg": ["openjp2"],
+    "libwebp": ["webp", "sharpyuv"],
+    "zlib": ["z"],
+    "libxau": ["xau"],
+    "libxcb": ["xcb"],
+    "libgomp": ["gomp"],
+}
 
 
 def _name_matches(filename: str, c: Component) -> bool:
@@ -209,7 +236,7 @@ def _name_matches(filename: str, c: Component) -> bool:
     stem = stem[3:] if stem.startswith("lib") else stem
     name = c.name.lower()
     wanted = STEMS.get(name) or [re.sub(r"^lib", "", re.sub(r"[^a-z0-9]+", "", re.sub(r"\s*\d+$", "", name)))]
-    return any(stem == w or len(w) >= 3 and stem.startswith(w) for w in wanted)
+    return any(stem == w or (len(w) >= 3 and stem.startswith(w)) for w in wanted)
 
 
 def _best(components: list[Component]) -> list[Component]:
@@ -257,18 +284,32 @@ def _coverage(files: list[FileRecord], added: list[Component], opts: Options, sb
         if r.vendored:
             entry["vendored"] = True
         if comps:
-            entry["components"] = [{"name": c.name, "version": c.version, "method": c.method, "evidence": c.evidence,
-                                    "id": c.cpe or (cpelib.cpe(c.vendor_product, c.version) if c.vendor_product else c.purl)}
-                                   for c in sorted(comps, key=lambda c: PRIORITY.index(c.method))]
+            entry["components"] = [
+                {
+                    "name": c.name,
+                    "version": c.version,
+                    "method": c.method,
+                    "evidence": c.evidence,
+                    "id": c.cpe or (cpelib.cpe(c.vendor_product, c.version) if c.vendor_product else c.purl),
+                }
+                for c in sorted(comps, key=lambda c: PRIORITY.index(c.method))
+            ]
         out_files.append(entry)
-    unresolved = sorted({f"{c.name} {c.version}" for c in added if c.type == "binary" and not c.cpe and not c.vendor_product})
+    unresolved = sorted(
+        {f"{c.name} {c.version}" for c in added if c.type == "binary" and not c.cpe and not c.vendor_product}
+    )
     return {
         "summary": dict(summary),
         "methods": dict(methods),
         "added": len(added),
         "no_cpe": unresolved,  # components Grype can only match by name: no advisory names them in its database
-        "third_party_packages": sorted({r.owner for r in files if r.category == "distro" and opts.debian_names is not None
-                                        and r.owner not in opts.debian_names}),
+        "third_party_packages": sorted(
+            {
+                r.owner
+                for r in files
+                if r.category == "distro" and opts.debian_names is not None and r.owner not in opts.debian_names
+            }
+        ),
         "embedded_sboms": sorted(sboms),
         "files": out_files,
     }

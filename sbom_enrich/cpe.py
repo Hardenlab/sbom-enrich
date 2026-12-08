@@ -8,7 +8,6 @@ table covers names that don't match any spelling. Without the database, only the
 
 import re
 import sqlite3
-from functools import lru_cache
 
 #: name (lower case) -> vendor:product, where the database lookup can't find it from the name alone or picks the
 #: wrong one.
@@ -74,10 +73,26 @@ def spellings(name: str) -> list[str]:
 class Resolver:
     def __init__(self, grype_db: str | None = None):
         self._db = sqlite3.connect(f"file:{grype_db}?mode=ro", uri=True) if grype_db else None
+        self._cache: dict[str, str | None] = {}
 
-    @lru_cache(maxsize=None)
+    def close(self) -> None:
+        if self._db is not None:
+            self._db.close()
+            self._db = None
+
+    def __enter__(self) -> "Resolver":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
     def vendor_product(self, name: str) -> str | None:
         """vendor:product for a name, or None when no advisory has ever been filed under any of its spellings."""
+        if name not in self._cache:
+            self._cache[name] = self._lookup(name)
+        return self._cache[name]
+
+    def _lookup(self, name: str) -> str | None:
         n = name.strip().lower()
         if n in KNOWN:
             return KNOWN[n]

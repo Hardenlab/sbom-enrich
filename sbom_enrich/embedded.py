@@ -50,18 +50,21 @@ def components(path: str, data: bytes) -> list[Component]:
         if not name or str(version).strip().lower() in NO_VERSION:
             continue
         purl = unquote(purl or "")
-        if purl.startswith("pkg:pypi/"):
-            # the wheel itself and its extension modules (pkg:pypi/pillow@13.0.0#c-ext/...) are in pip's records
-            if "#" in purl or own and _norm(purl[9:].split("@")[0]) == own:
-                continue
+        # the wheel itself and its extension modules (pkg:pypi/pillow@13.0.0#c-ext/...) are in pip's records
+        if purl.startswith("pkg:pypi/") and ("#" in purl or (own and _norm(purl[9:].split("@")[0]) == own)):
+            continue
         c = Component(name, str(version), method, f"SBOM {path}", cpe=cpe or "", locations=files)
         if purl.startswith("pkg:cargo/"):
             c.type, c.purl = "rust-crate", purl.split("?")[0]
         elif purl.startswith("pkg:rpm/"):
             c.type, c.purl = "rpm", _rpm_purl(purl, str(version))
-        elif purl.startswith(("pkg:deb/", "pkg:apk/", "pkg:pypi/", "pkg:npm/", "pkg:golang/", "pkg:gem/", "pkg:maven/")):
+        elif purl.startswith(
+            ("pkg:deb/", "pkg:apk/", "pkg:pypi/", "pkg:npm/", "pkg:golang/", "pkg:gem/", "pkg:maven/")
+        ):
             c.type, c.purl = purl[4 : purl.index("/")], purl
-            c.type = {"pypi": "python", "golang": "go-module", "maven": "java-archive", "apk": "apk"}.get(c.type, c.type)
+            c.type = {"pypi": "python", "golang": "go-module", "maven": "java-archive", "apk": "apk"}.get(
+                c.type, c.type
+            )
         elif purl.startswith("pkg:generic/") and "download_url=file:" not in purl:
             c.purl = purl.split("?")[0]
         if purl and "download_url=file:" in purl:
@@ -78,7 +81,13 @@ def _cyclonedx(doc: dict):
             continue
         if c.get("type") not in ("operating-system", "file", "data"):
             files = [o.get("location", "") for o in ((c.get("evidence") or {}).get("occurrences") or [])]
-            yield c.get("name", ""), c.get("version") or "", c.get("purl", ""), c.get("cpe", ""), [f for f in files if f]
+            yield (
+                c.get("name", ""),
+                c.get("version") or "",
+                c.get("purl", ""),
+                c.get("cpe", ""),
+                [f for f in files if f],
+            )
         stack.extend(c.get("components") or [])
 
 

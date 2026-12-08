@@ -13,12 +13,22 @@ from .sbom import Component
 # (component, NVD vendor:product or "", a literal anchor, a regex whose group 1 is the version). The anchor is
 # searched first (fast); the regex runs only on the bytes around it.
 _STRINGS = [
-    ("openssl", "openssl:openssl", b"OpenSSL ", rb"OpenSSL (\d+\.\d+\.\d+[a-z]{0,2})(?:-fips|-dev)?  ?\d{1,2} [A-Z][a-z]{2} \d{4}"),
+    (
+        "openssl",
+        "openssl:openssl",
+        b"OpenSSL ",
+        rb"OpenSSL (\d+\.\d+\.\d+[a-z]{0,2})(?:-fips|-dev)?  ?\d{1,2} [A-Z][a-z]{2} \d{4}",
+    ),
     ("curl", "haxx:curl", b"libcurl/", rb"libcurl/(\d+\.\d+\.\d+)"),
     ("libpng", "libpng:libpng", b"libpng version ", rb"libpng version (\d+\.\d+\.\d+)"),
     ("expat", "libexpat_project:libexpat", b"expat_", rb"expat_(\d+\.\d+\.\d+)"),
     ("zlib", "zlib:zlib", b"flate ", rb"(?:de|in)flate (\d+\.\d+(?:\.\d+){0,2}) Copyright"),
-    ("libjpeg-turbo", "libjpeg-turbo:libjpeg-turbo", b"libjpeg-turbo version", rb"libjpeg-turbo version (\d+\.\d+\.\d+)"),
+    (
+        "libjpeg-turbo",
+        "libjpeg-turbo:libjpeg-turbo",
+        b"libjpeg-turbo version",
+        rb"libjpeg-turbo version (\d+\.\d+\.\d+)",
+    ),
     ("libtiff", "libtiff:libtiff", b"LIBTIFF, Version", rb"LIBTIFF, Version (\d+\.\d+\.\d+)"),
     ("kerberos", "mit:kerberos_5", b"KRB5_BRAND: krb5-", rb"KRB5_BRAND: krb5-(\d+\.\d+(?:\.\d+)?)"),
     ("geos", "osgeo:geos", b"-CAPI-", rb"(\d+\.\d+\.\d+)-CAPI-\d"),
@@ -68,8 +78,15 @@ def from_name(path: str) -> list[Component]:
         out.append(Component(name, m.group(2), "soname", f"library name {base}", vendor_product=vp))
     m = ELFUTILS_RE.match(base)
     if m:
-        out.append(Component("elfutils", "0." + m.group(1), "soname", f"library name {base}",
-                             vendor_product="elfutils_project:elfutils"))
+        out.append(
+            Component(
+                "elfutils",
+                "0." + m.group(1),
+                "soname",
+                f"library name {base}",
+                vendor_product="elfutils_project:elfutils",
+            )
+        )
     m = SLASHPACKAGE_RE.match(path)
     if m:
         out.append(Component(m.group(1), m.group(2), "path", f"path /package/.../{m.group(1)}-{m.group(2)}/"))
@@ -80,11 +97,23 @@ def from_name(path: str) -> list[Component]:
 # OpenSSL 3.5.10"); the code is in the library, which its own package covers. A string is taken for a copy inside the
 # file only when the file doesn't load the library. Component -> library names (DT_NEEDED prefixes).
 LINKED = {
-    "openssl": ("libssl.", "libcrypto."), "curl": ("libcurl.", "libcurl-"), "libpng": ("libpng",), "zlib": ("libz.",),
-    "expat": ("libexpat.",), "libjpeg-turbo": ("libjpeg.", "libturbojpeg."), "libtiff": ("libtiff.",),
-    "kerberos": ("libkrb5.", "libgssapi_krb5."), "geos": ("libgeos",), "openblas": ("libopenblas",),
-    "libusb": ("libusb-1.0.",), "hdf5": ("libhdf5",), "libwebp": ("libwebp.",), "freetype": ("libfreetype.",),
-    "llvm": ("libLLVM",), "sqlite": ("libsqlite3.",), "libsodium": ("libsodium.",),
+    "openssl": ("libssl.", "libcrypto."),
+    "curl": ("libcurl.", "libcurl-"),
+    "libpng": ("libpng",),
+    "zlib": ("libz.",),
+    "expat": ("libexpat.",),
+    "libjpeg-turbo": ("libjpeg.", "libturbojpeg."),
+    "libtiff": ("libtiff.",),
+    "kerberos": ("libkrb5.", "libgssapi_krb5."),
+    "geos": ("libgeos",),
+    "openblas": ("libopenblas",),
+    "libusb": ("libusb-1.0.",),
+    "hdf5": ("libhdf5",),
+    "libwebp": ("libwebp.",),
+    "freetype": ("libfreetype.",),
+    "llvm": ("libLLVM",),
+    "sqlite": ("libsqlite3.",),
+    "libsodium": ("libsodium.",),
 }
 # GCC's runtime libraries are built by the GCC they belong to: the compiler named in .comment is their version
 GCC_RUNTIME = re.compile(r"^lib(?:gfortran|quadmath|gomp|stdc\+\+|gcc_s|atomic|ssp|itm|asan|ubsan|tsan|lsan)[-.]")
@@ -94,12 +123,20 @@ GCC_COMMENT = re.compile(r"GCC: \(.*?\) (\d+\.\d+\.\d+)")
 def from_comment(path: str, comment: list[str]) -> list[Component]:
     if not GCC_RUNTIME.match(PurePosixPath(path).name):
         return []
-    versions = sorted({m.group(1) for c in comment for m in [GCC_COMMENT.search(c)] if m},
-                      key=lambda v: tuple(map(int, v.split("."))))
+    versions = sorted(
+        {m.group(1) for c in comment for m in [GCC_COMMENT.search(c)] if m}, key=lambda v: tuple(map(int, v.split(".")))
+    )
     if not versions:
         return []
-    return [Component("gcc", versions[-1], "string", f"GCC runtime library, built by {versions[-1]} (.comment)",
-                      vendor_product="gnu:gcc")]
+    return [
+        Component(
+            "gcc",
+            versions[-1],
+            "string",
+            f"GCC runtime library, built by {versions[-1]} (.comment)",
+            vendor_product="gnu:gcc",
+        )
+    ]
 
 
 def from_content(f, needed: list[str] = ()) -> list[Component]:

@@ -8,6 +8,7 @@ Only the section headers and a few small sections are read, never the whole file
   version, written by the build of Fedora, Debian (part of the archive) and others.
 """
 
+import contextlib
 import json
 import struct
 from dataclasses import dataclass, field
@@ -69,10 +70,8 @@ def parse(f) -> ElfInfo | None:
                     if name == ".note.gnu.build-id" and note_name == b"GNU":
                         info.build_id = desc.hex()
                     elif name == ".note.package" and note_name == b"FDO":
-                        try:
+                        with contextlib.suppress(ValueError):
                             info.package = json.loads(desc.rstrip(b"\0"))
-                        except ValueError:
-                            pass
         return info
     except (OSError, struct.error, ValueError, IndexError):
         return None
