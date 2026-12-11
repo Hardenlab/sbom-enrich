@@ -161,12 +161,28 @@ ROOTS = ["/usr", "/opt", "/app", "/srv", "/lib", "/lib64"]
 SKIP = ("/usr/share/", "/usr/include/", "/usr/src/")
 
 
+#: Merged /usr (Debian 12 and later, ...): /lib is a link to /usr/lib, so dpkg may record /lib/x/libexpat.so.1 for
+#: the file found at /usr/lib/x/libexpat.so.1, or the other way round (same as enrich.usrmerge).
+USRMERGE = ("/bin/", "/sbin/", "/lib/", "/lib32/", "/lib64/", "/libx32/")
+
+
+def _aliases(path):
+    """The path and its other name under a merged /usr."""
+    if path.startswith(USRMERGE):
+        return (path, "/usr" + path)
+    if path.startswith("/usr/") and path[4:].startswith(USRMERGE):
+        return (path, path[4:])
+    return (path,)
+
+
 def _recorded():
-    """Files the package manager recorded (dpkg, apk): their packages' data covers them."""
+    """Files the package manager recorded (dpkg, apk), under both names of a merged /usr: their packages' data
+    covers them."""
     out = set()
     for f in glob.glob("/var/lib/dpkg/info/*.list"):
         with open(f, errors="replace") as fh:
-            out.update(line.rstrip("\n") for line in fh)
+            for line in fh:
+                out.update(_aliases(line.rstrip("\n")))
     if os.path.exists("/lib/apk/db/installed"):
         d = ""
         with open("/lib/apk/db/installed", errors="replace") as fh:
@@ -174,7 +190,7 @@ def _recorded():
                 if line.startswith("F:"):
                     d = "/" + line[2:].strip()
                 elif line.startswith("R:"):
-                    out.add(os.path.join(d, line[2:].strip()))
+                    out.update(_aliases(os.path.join(d, line[2:].strip())))
     return out
 
 

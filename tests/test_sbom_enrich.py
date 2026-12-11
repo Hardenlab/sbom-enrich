@@ -335,6 +335,15 @@ class Run(unittest.TestCase):
         ffmpeg = next(a for a in self.sbom["artifacts"] if a["name"] == "ffmpeg")
         self.assertEqual((ffmpeg["version"], ffmpeg["cpes"][0]["cpe"].split(":")[3]), ("9.1", "ffmpeg"))
 
+    def test_self_report_on_distribution_file_is_not_added(self):
+        """A distribution library answering for itself (Debian's libexpat: 2.5.0 with backported fixes) stays covered
+        by the distribution's data: it must not come back as a generic component at the image's root."""
+        comps = [
+            selfreport.Component("expat", "2.5.0", "self-report", "native XML_ExpatVersion", locations=["/usr/bin/true"])
+        ]
+        enrich.run(self.sbom, self.root, enrich.Options(self_report=comps))
+        self.assertFalse(any(a["name"] == "expat" for a in self.sbom["artifacts"]))
+
     def test_already_in_sbom_is_not_added(self):
         self.sbom["artifacts"].append(
             {"name": "anyhow", "version": "1.0.103", "type": "rust-crate", "purl": "pkg:cargo/anyhow@1.0.103"}
@@ -351,6 +360,15 @@ class Distro(unittest.TestCase):
 
 
 class Probe(unittest.TestCase):
+    def test_recorded_under_both_names(self):
+        """dpkg records /lib/x/libexpat.so.1; the probe walks /usr/lib/x/libexpat.so.1: the same recorded file."""
+        from sbom_enrich import probe
+
+        self.assertEqual(probe._aliases("/lib/x86_64-linux-gnu/libexpat.so.1"),
+                         ("/lib/x86_64-linux-gnu/libexpat.so.1", "/usr/lib/x86_64-linux-gnu/libexpat.so.1"))
+        self.assertEqual(probe._aliases("/usr/lib/x/libz.so.1"), ("/usr/lib/x/libz.so.1", "/lib/x/libz.so.1"))
+        self.assertEqual(probe._aliases("/opt/x/libz.so.1"), ("/opt/x/libz.so.1",))
+
     def test_probe_runs_on_this_python(self):
         """probe.py runs where nothing is installed and prints a JSON list."""
         out = subprocess.run(

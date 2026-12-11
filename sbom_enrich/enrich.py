@@ -168,7 +168,10 @@ def _run(sbom: dict, source: str, opts: Options, resolver: cpelib.Resolver) -> d
             merged.setdefault(c.key(), (c, {}))[1][r.path] = f"{c.evidence}"
     # declared components not matched to a file are kept too, located at their SBOM (or the image's root)
     floating = [(path, c) for path, comps in sboms.items() for c in comps]
-    floating += [("/", c) for c in [*opts.labels, *opts.self_report]]
+    floating += [("/", c) for c in opts.labels]
+    # a library's own answer about a file of the image belongs to that file only: if the file is the distribution's
+    # (its data already covers it, with the fixes it backports), the answer is not added anywhere else
+    floating += [("/", c) for c in opts.self_report if not any(p in by_path for p in c.locations)]
     for path, c in floating:
         _resolve(c, resolver)
         if c.key() not in merged:
